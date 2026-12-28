@@ -1,4 +1,4 @@
-"""The monitored corridor as a Cyberwave scene: UGV Beast twin, docked camera, wall panels.
+"""Runs the same patrol on Cyberwave: UGV Beast twin, docked camera, cloud MuJoCo.
 
 Scene, one environment:
   * waveshare/ugv-beast         the rover
@@ -6,7 +6,8 @@ Scene, one environment:
   * two wall slabs              plain boxes
   * six wall panels             GLB meshes whose texture is that day's crack
 
-`build` makes the scene, `check` exports it and looks through the camera locally for free.
+`build` makes the scene, `check` exports it and looks through the camera locally for
+free, and `CyberwaveRobot` drives the billed cloud simulation.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import json
 import math
 import threading
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -227,3 +229,93 @@ def check(out: Path = Path("runs/cloud_check")) -> dict:
                 m = vision.measure(bgr, seen)
                 report["sites"][site.id] = f"{m.width_mm:.2f} mm"
     return report
+
+
+class CyberwaveRobot:
+    """Implements patrol.Robot on the running cloud simulation."""
+
+    def __init__(self, scene: dict, fovy: float, minutes: float = 15):
+        self.cw = _client(scene["environment"])
+        self.rover = self.cw.twin(twin_id=scene["rover"])
+        self.camera = self.cw.twin(twin_id=scene["camera"])
+        self.fovy, self.focal_px = fovy, 0.0  # set from the first frame's height
+        self.camera_left, self.standoff = CAMERA_LEFT, STANDOFF
+        self.min_turn, self.heading_tol = 0.25, 0.03
+        self.scene, self.log = scene, []
+        self.cw.affect("simulation", environment_id=scene["environment"], duration=minutes * 60)
+        try:
+            self._wait_for("pose", self._pose, 60)
+            self._wait_for("camera", self._grab, 90)
+            self.rover.locomotion.stop()  # the first command only attaches the controller
+            time.sleep(3)
+        except BaseException:
+            self.close()  # or it would keep billing, and a retry would join the same stuck simulation
+            raise
+
+    @staticmethod
+    def _wait_for(what: str, read, seconds: float) -> None:
+        end = time.time() + seconds
+        while time.time() < end:
+            if read() is not None:
+                return
+            time.sleep(1)
+        raise TimeoutError(f"The simulation is running but sent no {what} within {seconds:.0f} s")
+
+    def _pose(self):
+        return self.rover.get_pose()
+
+    def _grab(self):
+        frame = self.camera.get_frame("numpy", source="cloud")
+        if frame is None or np.ptp(frame) <= 10:
+            return None
+        self.focal_px = frame.shape[0] / 2 / math.tan(math.radians(self.fovy / 2))
+        return frame
+
+    def odometry(self) -> tuple[float, float, float]:
+        pose = self._pose()
+        p, q = pose["position"], pose["rotation"]
+        yaw = math.atan2(2 * (q["w"] * q["z"] + q["x"] * q["y"]), 1 - 2 * (q["y"] ** 2 + q["z"] ** 2))
+        return p["x"], p["y"], yaw
+
+    def drive(self, v: float, w: float, seconds: float) -> None:
+        if v == 0 and w == 0:
+            self.rover.locomotion.stop()
+        else:
+            name = ("move_forward" if v > 0 else "move_backward") if v else (
+                "turn_left" if w > 0 else "turn_right")
+            self.rover.publish_command(name, {"linear_x": v, "angular_z": w})  # the sign of w sets the direction
+        time.sleep(seconds)
+
+    def photo(self) -> np.ndarray | None:
+        """Wait for the rover to settle, then average a few distinct frames."""
+        time.sleep(1.0)
+        shots = [f for f in (self._sleep_grab() for _ in range(4)) if f is not None]
+        if not shots:
+            return None
+        return np.mean(shots, axis=0).round().astype(np.uint8)
+
+    def _sleep_grab(self):
+        time.sleep(0.25)
+        return self._grab()
+
+    def note(self, text: str) -> None:
+        self.log.append(text)
+        print("  " + text, flush=True)
+
+    def raise_alert(self, site: Site, verdict) -> None:
+        self.rover.alerts.create(
+            name=f"{site.id} {site.name}: crack {verdict.status}", description=verdict.summary,
+            severity=verdict.severity, alert_type="crack_growth", source_type="simulation",
+            metadata={"site": site.id, **verdict.as_dict()})
+
+    def publish(self, site: Site, width_mm: float, length_mm: float) -> None:
+        self.rover.publish({f"{site.id}_crack_width_mm": width_mm, f"{site.id}_crack_length_mm": length_mm})
+
+    def close(self) -> None:
+        """Stop the simulation so it stops costing credits."""
+        try:
+            sim = self.cw.environments.simulations.get_active(self.scene["environment"])
+            if sim is not None:
+                sim.stop()
+        finally:
+            self.cw.disconnect()

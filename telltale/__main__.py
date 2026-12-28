@@ -30,12 +30,20 @@ def report(a) -> None:
     print(f"\nReport: {page}")
 
 
+def cloud_build(a) -> None:
+    from . import sim_cyberwave as cloud
+
+    scene = cloud.build()
+    print("Scene ready. Environment:", scene["environment"])
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="telltale", description=__doc__)
     sub = p.add_subparsers(required=True)
     for name, fn, text in (
             ("local", local, "patrol every day in the local simulator, then build the report"),
-            ("report", report, "rebuild the report for a finished run")):
+            ("report", report, "rebuild the report for a finished run"),
+            ("cloud-build", cloud_build, "create the scene in your Cyberwave workspace")):
         c = sub.add_parser(name, help=text)
         c.add_argument("--days", type=int, default=N_DAYS)
         c.add_argument("--run", type=Path, default=None, help="folder for results")

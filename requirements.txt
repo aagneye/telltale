@@ -1,3 +1,4 @@
+cyberwave>=0.7.8
 mujoco>=3.2.5
 numpy
 scipy
@@ -6,4 +7,5 @@ opencv-contrib-python-headless
 pygltflib
 pillow
 psutil
+python-dotenv
 pytest

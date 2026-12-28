@@ -6,7 +6,7 @@ Scene, one environment:
   * two wall slabs              plain boxes
   * six wall panels             GLB meshes whose texture is that day's crack
 
-`build` makes the scene.
+`build` makes the scene, `check` exports it and looks through the camera locally for free.
 """
 
 from __future__ import annotations
@@ -14,12 +14,14 @@ from __future__ import annotations
 import json
 import math
 import threading
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import cv2
 import numpy as np
 
-from . import panel
+from . import panel, vision
 from .patrol import DOCK
 from .scenario import CAMERA_Z, CORRIDOR_LENGTH, PANEL_Z, SITES, WALL_Y, Site
 
@@ -28,6 +30,7 @@ CAMERA = "cyberwave/standard-cam"
 # The camera twin hangs off the rover's left side: over the middle, the rover's own mast
 # fills the view. Its lens sits 34 mm forward of the docking point.
 CAMERA_LEFT = 0.175
+STANDOFF = 0.30  # lens to wall; closer than the local simulator because frames arrive at 640 x 360
 # The rover model spawns 77 mm above the floor and settles once physics runs.
 SETTLES = 0.077
 MOUNT = [0.0, CAMERA_LEFT - 0.034, CAMERA_Z - 0.118 + SETTLES]
@@ -174,3 +177,53 @@ def build(day: int = 0) -> dict:
         _save(scene)
     set_day(cw, scene, day)
     return scene
+
+
+def check(out: Path = Path("runs/cloud_check")) -> dict:
+    """Export the Cyberwave scene, park the rover at each site here, and read it. Costs no credits."""
+    import mujoco
+
+    cw, scene = _client(), load_scene()
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "scene.zip").write_bytes(cw.environments.export_mujoco_scene(scene["environment"], timeout=300))
+    with zipfile.ZipFile(out / "scene.zip") as z:
+        root = out.resolve()
+        for name in z.namelist():
+            if not (out / name).resolve().is_relative_to(root):
+                raise SystemExit(f"Refusing to unpack {name}: outside the folder")
+        z.extractall(out)
+    model = mujoco.MjModel.from_xml_path(str(next(out.rglob("mujoco_scene.xml"))))
+    data = mujoco.MjData(model)
+    while data.time < 1:  # let the rover settle onto the floor, as it does in the cloud
+        mujoco.mj_step(model, data)
+    w, h = 1280, 720
+    model.vis.global_.offwidth, model.vis.global_.offheight = w, h  # the export's default is smaller
+    # Exported names start with the twin's id, without dashes.
+    mine = scene["camera"].replace("-", "")
+    eye = next(i for i in range(model.ncam) if model.camera(i).name.startswith(mine))
+    scene["fovy"] = float(model.cam_fovy[eye])  # cloud-run needs it
+    _save(scene)
+    report = {"cameras": {}, "sites": {}}
+    with mujoco.Renderer(model, h, w) as r:
+        for i in range(model.ncam):
+            r.update_scene(data, i)
+            cv2.imwrite(str(out / f"camera_{i}.png"), cv2.cvtColor(r.render(), cv2.COLOR_RGB2BGR))
+            report["cameras"][model.camera(i).name] = {
+                "fovy": round(float(model.cam_fovy[i]), 2), "position": data.cam_xpos[i].round(3).tolist(),
+                "looks_along": (-data.cam_xmat[i].reshape(3, 3)[:, 2]).round(2).tolist()}
+        body = model.body(scene["rover"].replace("-", "") + "__base_footprint").id
+        q = model.jnt_qposadr[model.body_jntadr[body]]
+        for site in SITES:
+            data.qpos[q:q + 2] = site.x, site.side * (WALL_Y - STANDOFF - CAMERA_LEFT)
+            data.qpos[q + 3:q + 7] = (1, 0, 0, 0) if site.side > 0 else (0, 0, 0, 1)
+            mujoco.mj_forward(model, data)
+            r.update_scene(data, eye)
+            bgr = cv2.cvtColor(r.render(), cv2.COLOR_RGB2BGR)
+            cv2.imwrite(str(out / f"{site.id}.png"), bgr)
+            seen = vision.find_site(bgr)
+            if seen is None or SITES[seen.site_index].id != site.id:
+                report["sites"][site.id] = "not readable"
+            else:
+                m = vision.measure(bgr, seen)
+                report["sites"][site.id] = f"{m.width_mm:.2f} mm"
+    return report

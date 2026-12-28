@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 from . import mission
@@ -37,13 +38,20 @@ def cloud_build(a) -> None:
     print("Scene ready. Environment:", scene["environment"])
 
 
+def cloud_check(a) -> None:
+    from . import sim_cyberwave as cloud
+
+    print(json.dumps(cloud.check(), indent=1))
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="telltale", description=__doc__)
     sub = p.add_subparsers(required=True)
     for name, fn, text in (
             ("local", local, "patrol every day in the local simulator, then build the report"),
             ("report", report, "rebuild the report for a finished run"),
-            ("cloud-build", cloud_build, "create the scene in your Cyberwave workspace")):
+            ("cloud-build", cloud_build, "create the scene in your Cyberwave workspace"),
+            ("cloud-check", cloud_check, "export that scene and test-read every site here (free)")):
         c = sub.add_parser(name, help=text)
         c.add_argument("--days", type=int, default=N_DAYS)
         c.add_argument("--run", type=Path, default=None, help="folder for results")

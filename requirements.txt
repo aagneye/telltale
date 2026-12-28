@@ -1,0 +1,9 @@
+mujoco>=3.2.5
+numpy
+scipy
+scikit-image
+opencv-contrib-python-headless
+pygltflib
+pillow
+psutil
+pytest

@@ -1,0 +1,56 @@
+{
+ "day": 22,
+ "temp_c": 17.0,
+ "backend": "cyberwave",
+ "seconds": 95.8,
+ "sites": [
+  {
+   "site": "S1",
+   "readable": true,
+   "width_mm": 0.713,
+   "length_mm": 218.0,
+   "mm_per_px": 0.939,
+   "drift_m": 0.008
+  },
+  {
+   "site": "S2",
+   "readable": true,
+   "width_mm": 1.919,
+   "length_mm": 276.7,
+   "mm_per_px": 0.866,
+   "drift_m": 0.022
+  },
+  {
+   "site": "S3",
+   "readable": true,
+   "width_mm": 1.309,
+   "length_mm": 224.5,
+   "mm_per_px": 0.892,
+   "drift_m": 0.014
+  },
+  {
+   "site": "S4",
+   "readable": true,
+   "width_mm": 2.413,
+   "length_mm": 254.9,
+   "mm_per_px": 0.927,
+   "drift_m": 0.022
+  },
+  {
+   "site": "S5",
+   "readable": true,
+   "width_mm": 0.0,
+   "length_mm": 0.0,
+   "mm_per_px": 0.903,
+   "drift_m": 0.012
+  },
+  {
+   "site": "S6",
+   "readable": true,
+   "width_mm": 0.962,
+   "length_mm": 169.7,
+   "mm_per_px": 0.845,
+   "drift_m": 0.026
+  }
+ ]
+}
